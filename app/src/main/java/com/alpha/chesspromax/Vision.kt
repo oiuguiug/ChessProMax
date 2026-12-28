@@ -5,18 +5,14 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.graphics.Bitmap
-import android.graphics.Color
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.File
+import android.graphics.RectF
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.min
 
 class DbHelper(c: Context) : SQLiteOpenHelper(c, "chesspromax.db", null, 1) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS calibration (key TEXT PRIMARY KEY, json TEXT)")
-        db.execSQL("CREATE TABLE IF NOT EXISTS games (id INTEGER PRIMARY KEY AUTOINCREMENT, pgn TEXT, created_at INTEGER DEFAULT (strftime('%s','now')))")
-        db.execSQL("CREATE TABLE IF NOT EXISTS arrows (id INTEGER PRIMARY KEY AUTOINCREMENT, game_id INTEGER, uci TEXT, eval_cp INTEGER, rank INTEGER)")
     }
     override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {}
     fun saveCal(key: String, json: String) {
@@ -31,99 +27,83 @@ class DbHelper(c: Context) : SQLiteOpenHelper(c, "chesspromax.db", null, 1) {
     }
 }
 
-data class Model(val r: Float, val g: Float, val b: Float)
-class Calibration(
-    val models: Array<Model>, // index: parity*3 + class (0 empty,1 white,2 black)
-) {
-    fun toJson(): String {
-        val a = JSONArray()
-        for (m in models) { val o = JSONObject(); o.put("r", m.r.toDouble()); o.put("g", m.g.toDouble()); o.put("b", m.b.toDouble()); a.put(o) }
-        return a.toString()
-    }
-    companion object {
-        fun fromJson(s: String): Calibration? = try {
-            val a = JSONArray(s)
-            val arr = Array(a.length()) { i -> val o = a.getJSONObject(i); Model(o.getDouble("r").toFloat(), o.getDouble("g").toFloat(), o.getDouble("b").toFloat()) }
-            Calibration(arr)
-        } catch (_: Exception) { null }
-    }
-}
-
 object BoardVision {
     data class Det(val left: Int, val top: Int, val size: Int, val score: Int)
+
     fun detect(bmp: Bitmap): Det? {
         val w0 = bmp.width; val h0 = bmp.height
-        val scale = if (w0 > 400) 400f / w0 else 1f
+        val scale = if (w0 > 480) 480f / w0 else 1f
         val w = (w0 * scale).toInt().coerceAtLeast(64)
         val h = (h0 * scale).toInt().coerceAtLeast(64)
         val small = Bitmap.createScaledBitmap(bmp, w, h, false)
         val px = IntArray(w * h); small.getPixels(px, 0, w, 0, 0, w, h)
-        val res = NativeBridge.detectBoard(px, w, h, min(w, h) / 4)
+        val res = try { NativeBridge.detectBoard(px, w, h, min(w, h) / 4) } catch (_: Throwable) { intArrayOf(0,0,0,0,0) }
         small.recycle()
-        if (res[2] <= 0 || res[3] < 350) return null
+        if (res[2] <= 0 || res[3] < 220) return null
         val inv = 1f / scale
-        return Det((res[0] * inv).toInt(), (res[1] * inv).toInt(), (res[2] * inv).toInt(), res[3])
+        val l = (res[0] * inv).toInt().coerceIn(0, w0 - 8)
+        val t = (res[1] * inv).toInt().coerceIn(0, h0 - 8)
+        val s = (res[2] * inv).toInt().coerceAtMost(min(w0 - l, h0 - t))
+        if (s < 64) return null
+        return Det(l, t, s, res[3])
     }
+
     fun sample(bmp: Bitmap, d: Det): IntArray {
-        val px = IntArray(bmp.width * bmp.height); bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
-        return NativeBridge.sampleBoard(px, bmp.width, bmp.height, d.left, d.top, d.size)
+        val px = IntArray(bmp.width * bmp.height)
+        bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+        return try { NativeBridge.sampleBoard(px, bmp.width, bmp.height, d.left, d.top, d.size) } catch (_: Throwable) { IntArray(192) }
     }
-    fun calibrate(bmp: Bitmap): Calibration? {
-        val d = detect(bmp) ?: return null
+
+    // معايرة من الوضعية الابتدائية: 0 فراغ، 1 أبيض، 2 أسود
+    fun buildCalibration(bmp: Bitmap, d: Det): FloatArray? {
         val s = sample(bmp, d)
-        val acc = Array(2 * 3) { FloatArray(4) } // parity*3+class -> r,g,b,n
+        val acc = Array(6) { FloatArray(4) } // parity*3+cls -> r,g,b,n
         for (r in 0..7) for (c in 0..7) {
-            val idx = (r * 8 + c) * 3
+            val i = (r * 8 + c) * 3
             val parity = (r + c) % 2
-            val cls = when {
-                r <= 1 -> 2 // black
-                r >= 6 -> 1 // white
-                else -> 0 // empty
-            }
+            val cls = when { r <= 1 -> 2; r >= 6 -> 1; else -> 0 }
             val k = parity * 3 + cls
-            acc[k][0] += s[idx].toFloat(); acc[k][1] += s[idx + 1].toFloat(); acc[k][2] += s[idx + 2].toFloat(); acc[k][3] += 1f
+            acc[k][0] += s[i].toFloat(); acc[k][1] += s[i + 1].toFloat(); acc[k][2] += s[i + 2].toFloat(); acc[k][3] += 1f
         }
-        val models = Array(6) { i ->
-            val a = acc[i]; if (a[3] == 0f) Model(0f, 0f, 0f) else Model(a[0] / a[3] / 255f, a[1] / a[3] / 255f, a[2] / a[3] / 255f)
+        val out = FloatArray(18)
+        var valid = 0
+        for (k in 0 until 6) {
+            if (acc[k][3] > 0f) {
+                out[k*3] = acc[k][0] / acc[k][3] / 255f
+                out[k*3+1] = acc[k][1] / acc[k][3] / 255f
+                out[k*3+2] = acc[k][2] / acc[k][3] / 255f
+                valid++
+            } else {
+                out[k*3] = -1f
+            }
         }
-        return Calibration(models)
+        if (valid < 4) return null
+        return out
     }
-    fun classify(bmp: Bitmap, cal: Calibration, whiteBottom: Boolean, turnWhite: Boolean): String? {
-        val d = detect(bmp) ?: return null
+
+    // يحوّل عينات الرقعة إلى 64 حالة (0/1/2) حسب أقرب نموذج معايرة
+    fun classify(bmp: Bitmap, d: Det, cal: FloatArray): IntArray? {
         val s = sample(bmp, d)
-        val chars = CharArray(64)
+        val out = IntArray(64)
+        var occupied = 0
         for (r in 0..7) for (c in 0..7) {
-            val idx = (r * 8 + c) * 3
-            val cr = s[idx] / 255f; val cg = s[idx + 1] / 255f; val cb = s[idx + 2] / 255f
+            val i = (r * 8 + c) * 3
+            val cr = s[i] / 255f; val cg = s[i + 1] / 255f; val cb = s[i + 2] / 255f
             val parity = (r + c) % 2
-            var bestCls = 0; var bestD = 1e9f
+            var bestCls = 0; var bestDist = 1e9f
             for (cls in 0..2) {
-                val m = cal.models[parity * 3 + cls]
-                val dd = (cr - m.r) * (cr - m.r) + (cg - m.g) * (cg - m.g) + (cb - m.b) * (cb - m.b)
-                if (dd < bestD) { bestD = dd; bestCls = cls }
+                val k = parity * 3 + cls
+                val mr = cal[k*3]; if (mr < 0f) continue
+                val mg = cal[k*3+1]; val mb = cal[k*3+2]
+                val dd = (cr-mr)*(cr-mr) + (cg-mg)*(cg-mg) + (cb-mb)*(cb-mb)
+                if (dd < bestDist) { bestDist = dd; bestCls = cls }
             }
-            val br = if (whiteBottom) r else 7 - r
-            val bc = if (whiteBottom) c else 7 - c
-            val ch = when (bestCls) {
-                0 -> '.'
-                1 -> "PNBRQK"[min(5, (br * 8 + bc) % 6)] // simplified white marker
-                2 -> "pnbrqk"[min(5, (br * 8 + bc) % 6)]
-                else -> '.'
-            }
-            chars[br * 8 + bc] = ch
+            out[r * 8 + c] = bestCls
+            if (bestCls != 0) occupied++
         }
-        // Use calibration piece-type info from initial position to mark P/p for all non-empty; arrows rely on occupancy
-        val sb = StringBuilder()
-        for (r in 0..7) {
-            var e = 0
-            for (c in 0..7) {
-                val ch = chars[r * 8 + c]
-                if (ch == '.') e++ else { if (e > 0) { sb.append(e); e = 0 }; sb.append(ch) }
-            }
-            if (e > 0) sb.append(e)
-            if (r < 7) sb.append('/')
-        }
-        sb.append(' ').append(if (turnWhite) 'w' else 'b').append(" - - 0 1")
-        return sb.toString()
+        if (occupied < 6) return null
+        return out
     }
+
+    fun rectF(d: Det) = RectF(d.left.toFloat(), d.top.toFloat(), (d.left + d.size).toFloat(), (d.top + d.size).toFloat())
 }

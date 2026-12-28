@@ -90,8 +90,8 @@ class UciEngine(private val ctx: Context, val info: EngineInfo) {
             writer = OutputStreamWriter(p.outputStream)
             reader = BufferedReader(InputStreamReader(p.inputStream))
             send("uci")
-            waitFor("uciok", 5000)
-            parseOptions()
+            
+            readOptions()
             if (hasOpt("UCI_LimitStrength")) { send("setoption name UCI_LimitStrength value true"); send("setoption name UCI_Elo value 2500") }
             if (hasOpt("Skill Level")) send("setoption name Skill Level value 20")
             if (hasOpt("MultiPV")) send("setoption name MultiPV value 3")
@@ -112,7 +112,7 @@ class UciEngine(private val ctx: Context, val info: EngineInfo) {
         } catch (_: Exception) { stop(); false }
     }
 
-    private fun parseOptions() {
+    private fun readOptions() {
         try {
             while (true) {
                 val line = reader?.readLine() ?: break
@@ -190,7 +190,7 @@ object EngineManager {
     @Volatile var lastLines: List<Pair<String, Int>> = emptyList()
     private var ctx: Context? = null
 
-    fun init(c: Context) { ctx = c.applicationContext }
+    fun init(c: Context) { ctx = c.applicationContext; ensureNnue(c) }
     fun setActive(info: EngineInfo, onDone: (Boolean) -> Unit = {}) {
         exec.execute {
             engine?.stop()
@@ -211,6 +211,7 @@ object EngineManager {
         }
     }
     fun downloadEngine(info: EngineInfo, progress: (Int) -> Unit, done: (Boolean) -> Unit) {
+        if (info.url.isEmpty()) { setActive(info) { ok -> done(ok) }; return }
         exec.execute {
             val c = ctx!!
             val dir = File(c.filesDir, "engines/${info.id}").apply { mkdirs() }
@@ -265,6 +266,16 @@ object EngineManager {
                     f.parentFile?.mkdirs(); f.outputStream().use { z.copyTo(it) }
                 }
             }
+        }
+    }
+}
+
+fun ensureNnue(ctx: Context) {
+    val assets = listOf("nn-small.nnue", "nn-main.nnue")
+    for (name in assets) {
+        val dst = File(ctx.filesDir, name)
+        if (!dst.exists()) {
+            try { ctx.assets.open(name).use { i -> dst.outputStream().use { i.copyTo(it) } } } catch (_: Exception) {}
         }
     }
 }
