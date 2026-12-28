@@ -1,6 +1,7 @@
 package com.alpha.chesspromax
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.graphics.*
 import android.os.Bundle
@@ -10,8 +11,8 @@ import android.view.*
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.widget.*
-import kotlin.math.*
 import java.io.File
+import kotlin.math.*
 
 class ChessBoardView @JvmOverloads constructor(c: Context, a: AttributeSet? = null) : View(c, a) {
     var game: ChessGame? = null
@@ -43,7 +44,6 @@ class ChessBoardView @JvmOverloads constructor(c: Context, a: AttributeSet? = nu
         if (g.hf>=0 && g.ht>=0) arrow(cv,g.hf,g.ht,Color.argb(230,40,255,120))
         if (g.hf2>=0 && g.ht2>=0) arrow(cv,g.hf2,g.ht2,Color.argb(200,60,150,255))
         if (g.hf3>=0 && g.ht3>=0) arrow(cv,g.hf3,g.ht3,Color.argb(180,255,165,0))
-        if (g.hf>=0 && g.ht>=0) pill(cv,g.hf,g.ht,"أفضل نقلة")
     }
     private fun arrow(cv: Canvas, f: Int, t: Int, col: Int) {
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = col; strokeWidth = sq*0.11f; strokeCap = Paint.Cap.ROUND; style = Paint.Style.STROKE }
@@ -53,14 +53,6 @@ class ChessBoardView @JvmOverloads constructor(c: Context, a: AttributeSet? = nu
         cv.drawLine(fx,fy,px,py,p); val nx = -uy; val ny = ux
         val path = Path().apply { moveTo(tx,ty); lineTo(px+nx*hh*0.5f,py+ny*hh*0.5f); lineTo(px-nx*hh*0.5f,py-ny*hh*0.5f); close() }
         cv.drawPath(path, Paint(p).apply { style = Paint.Style.FILL })
-    }
-    private fun pill(cv: Canvas, f: Int, t: Int, text: String) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(124,92,255) }
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = sq*0.22f; textAlign = Paint.Align.CENTER }
-        val mx = bl+((f%8+t%8)/2f+0.5f)*sq; val my = bt+((f/8+t/8)/2f+0.5f)*sq
-        val r = sq*0.42f
-        cv.drawRoundRect(mx-r, my-sq*0.16f, mx+r, my+sq*0.16f, r, r, p)
-        cv.drawText(text, mx, my+tp.textSize*0.35f, tp)
     }
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (e.action != MotionEvent.ACTION_DOWN) return true
@@ -159,14 +151,14 @@ class SettingsActivity : Activity() {
                     EngineManager.setActive(info) { ok ->
                         runOnUiThread { Toast.makeText(this, if (ok) "تم تفعيل ${info.name}" else "فشل تفعيل ${info.name}", Toast.LENGTH_SHORT).show() }
                     }
-                    return@setOnClickListener
+                } else {
+                    EngineManager.downloadEngine(info, {}, { ok ->
+                        runOnUiThread {
+                            Toast.makeText(this, if (ok) "تم تنزيل ${info.name}" else "فشل تنزيل ${info.name}", Toast.LENGTH_SHORT).show()
+                            if (ok) EngineManager.setActive(info) { runOnUiThread { Toast.makeText(this, "تم تفعيل ${info.name}", Toast.LENGTH_SHORT).show() } }
+                        }
+                    })
                 }
-                EngineManager.downloadEngine(info, {}, { ok ->
-                    runOnUiThread {
-                        Toast.makeText(this, if (ok) "تم تنزيل ${info.name}" else "فشل تنزيل ${info.name}", Toast.LENGTH_SHORT).show()
-                        if (ok) EngineManager.setActive(info) { runOnUiThread { Toast.makeText(this, "تم تفعيل ${info.name}", Toast.LENGTH_SHORT).show() } }
-                    }
-                })
             }
             row.addView(name); row.addView(size); row.addView(badge); row.addView(btn)
             list.addView(row)
@@ -189,29 +181,8 @@ class SettingsActivity : Activity() {
             override fun onStartTrackingTouch(s: SeekBar?) {}
             override fun onStopTrackingTouch(s: SeekBar?) {}
         })
-        findViewById<Switch>(R.id.swArrows).apply { isChecked = prefs.getBoolean("arrows", true); setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean("arrows", v).apply() } }
-        findViewById<Switch>(R.id.swMulti).apply { isChecked = prefs.getBoolean("multi", true); setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean("multi", v).apply() } }
-        findViewById<Switch>(R.id.swEvalBar).apply { isChecked = prefs.getBoolean("evalbar", true); setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean("evalbar", v).apply() } }
-        findViewById<Switch>(R.id.swHide).apply { isChecked = prefs.getBoolean("hide", false); setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean("hide", v).apply() } }
-        findViewById<Switch>(R.id.swAuto).apply { isChecked = prefs.getBoolean("auto", false); setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean("auto", v).apply() } }
-        findViewById<Button>(R.id.btnResetCal).setOnClickListener { deleteFile("chesspromax.db"); Toast.makeText(this, "تمت إعادة الضبط", Toast.LENGTH_SHORT).show() }
-        findViewById<Button>(R.id.btnDeleteEngines).setOnClickListener { File(filesDir, "engines").deleteRecursively(); Toast.makeText(this, "تم حذف المحركات", Toast.LENGTH_SHORT).show() }
         val web = findViewById<WebView>(R.id.webView)
         web.settings.javaScriptEnabled = true
-        web.addJavascriptInterface(object {
-            @JavascriptInterface fun getState(): String {
-                val a = EngineManager.active
-                val ev = EngineManager.lastEval / 100.0
-                val sb = StringBuilder()
-                sb.append("{\"engine\":\"${a?.name ?: ""}\",\"eval\":${"%.2f".format(ev)},\"lines\":[")
-                EngineManager.lastLines.forEachIndexed { i, p ->
-                    if (i > 0) sb.append(",")
-                    sb.append("\"${p.first} (${"%.2f".format(p.second / 100.0)})\"")
-                }
-                sb.append("]}")
-                return sb.toString()
-            }
-        }, "AndroidBridge")
         web.loadUrl("file:///android_asset/web/index.html")
     }
 }

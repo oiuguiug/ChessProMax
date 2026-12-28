@@ -1,8 +1,9 @@
 package com.alpha.chesspromax
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import org.json.JSONArray
-import org.json.JSONObject
 import java.io.*
 import java.net.HttpURLConnection
 import java.net.URL
@@ -14,6 +15,16 @@ data class EngineInfo(
     val sizeMB: Int, val url: String, val sha256: String,
     val nnueUrl: String = "", val nnueName: String = "", val binaryName: String = ""
 )
+
+fun ensureNnue(ctx: Context) {
+    val names = listOf("nn-small.nnue", "nn-main.nnue")
+    for (name in names) {
+        val dst = File(ctx.filesDir, name)
+        if (!dst.exists()) {
+            try { ctx.assets.open(name).use { i -> dst.outputStream().use { i.copyTo(it) } } } catch (_: Exception) {}
+        }
+    }
+}
 
 object EngineCatalog {
     fun load(ctx: Context): List<EngineInfo> {
@@ -33,19 +44,7 @@ object EngineCatalog {
             }
         } catch (_: Exception) {}
         if (out.isEmpty()) {
-            out.add(EngineInfo("stockfish19", "Stockfish 19", "Stockfish", true, 5, "", "", "", "", "stockfish"))
-            out.add(EngineInfo("rodent4", "Rodent IV", "Pawel Koziol", true, 4, "", ""))
-            out.add(EngineInfo("patricia", "Patricia 5.1", "Adam Kulju", true, 5, "", ""))
-            out.add(EngineInfo("maia", "Maia", "CSS Lab", true, 25, "", ""))
-            out.add(EngineInfo("plentychess", "PlentyChess", "Yoshie", false, 32, "", ""))
-            out.add(EngineInfo("alexandria", "Alexandria", "PGG106", false, 21, "", ""))
-            out.add(EngineInfo("stormphrax", "Stormphrax", "Ciekce", false, 37, "", ""))
-            out.add(EngineInfo("berserk", "Berserk", "Jay Honnold", false, 19, "", ""))
-            out.add(EngineInfo("caissa", "Caissa", "Witek902", false, 45, "", ""))
-            out.add(EngineInfo("halogen", "Halogen", "Kieren", false, 10, "", ""))
-            out.add(EngineInfo("clover", "Clover", "Luca Metehau", false, 8, "", ""))
-            out.add(EngineInfo("rubichess", "RubiChess", "Andreas Matthies", false, 22, "", ""))
-            out.add(EngineInfo("koivisto", "Koivisto", "Lars Aur", false, 9, "", ""))
+            out.add(EngineInfo("stockfish19", "Stockfish 19 (مدمج NNUE)", "Stockfish", true, 5, "", "", "", "", "libstockfish.so"))
         }
         return out
     }
@@ -58,11 +57,9 @@ class UciEngine(private val ctx: Context, val info: EngineInfo) {
     private val supported = HashSet<String>()
     @Volatile var ready = false
     @Volatile var lastEval = 0
-    @Volatile var lastDepth = 0
-    @Volatile var lastPv = ""
 
     fun executable(): File? {
-        if (info.id == "stockfish19") {
+        if (info.id == "stockfish19" || info.binaryName == "libstockfish.so") {
             val nd = File(ctx.applicationInfo.nativeLibraryDir, "libstockfish.so")
             if (nd.exists() && nd.canExecute()) return nd
         }
@@ -79,18 +76,12 @@ class UciEngine(private val ctx: Context, val info: EngineInfo) {
         val useProxy = goProxy.exists() && info.id != "maia"
         val cmd = ArrayList<String>()
         if (useProxy) { cmd.add(goProxy.absolutePath); cmd.add(exe.absolutePath) } else cmd.add(exe.absolutePath)
-        if (info.id == "maia") {
-            val w = File(ctx.filesDir, "engines/${info.id}/weights.pb.gz")
-            if (w.exists()) { cmd.add("--weights"); cmd.add(w.absolutePath) }
-        }
         return try {
-            val pb = ProcessBuilder(cmd).redirectErrorStream(true)
-            val p = pb.start()
+            val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
             proc = p
             writer = OutputStreamWriter(p.outputStream)
             reader = BufferedReader(InputStreamReader(p.inputStream))
             send("uci")
-            
             readOptions()
             if (hasOpt("UCI_LimitStrength")) { send("setoption name UCI_LimitStrength value true"); send("setoption name UCI_Elo value 2500") }
             if (hasOpt("Skill Level")) send("setoption name Skill Level value 20")
@@ -183,14 +174,17 @@ class UciEngine(private val ctx: Context, val info: EngineInfo) {
 
 object EngineManager {
     private val exec = Executors.newSingleThreadExecutor()
-    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val main = Handler(Looper.getMainLooper())
     @Volatile var active: EngineInfo? = null
     @Volatile private var engine: UciEngine? = null
     @Volatile var lastEval = 0
     @Volatile var lastLines: List<Pair<String, Int>> = emptyList()
     private var ctx: Context? = null
 
-    fun init(c: Context) { ctx = c.applicationContext; ensureNnue(c) }
+    fun init(c: Context) {
+        ctx = c.applicationContext
+        ensureNnue(c)
+    }
     fun setActive(info: EngineInfo, onDone: (Boolean) -> Unit = {}) {
         exec.execute {
             engine?.stop()
@@ -225,25 +219,9 @@ object EngineManager {
                 unzip(zip, dir)
                 zip.delete()
                 dir.listFiles()?.forEach { if (it.isFile) it.setExecutable(true) }
-                if (info.nnueUrl.isNotEmpty()) {
-                    val nn = File(dir, info.nnueName.ifEmpty { "nn.nnue" })
-                    download(info.nnueUrl, nn) {}
-                    nn.setReadable(true)
-                }
                 true
             } catch (_: Exception) { false }
             main.post { done(ok) }
-        }
-    }
-    fun downloadNNUEMain(cb: (Boolean) -> Unit) {
-        exec.execute {
-            val c = ctx!!
-            val ok = try {
-                download("https://github.com/official-stockfish/networks/raw/master/nn-c288c895ea92.nnue",
-                    File(c.filesDir, "nn-main.nnue")) {}
-                true
-            } catch (_: Exception) { false }
-            main.post { cb(ok) }
         }
     }
     private fun download(url: String, out: File, progress: (Int) -> Unit) {
@@ -266,16 +244,6 @@ object EngineManager {
                     f.parentFile?.mkdirs(); f.outputStream().use { z.copyTo(it) }
                 }
             }
-        }
-    }
-}
-
-fun ensureNnue(ctx: Context) {
-    val assets = listOf("nn-small.nnue", "nn-main.nnue")
-    for (name in assets) {
-        val dst = File(ctx.filesDir, name)
-        if (!dst.exists()) {
-            try { ctx.assets.open(name).use { i -> dst.outputStream().use { i.copyTo(it) } } } catch (_: Exception) {}
         }
     }
 }

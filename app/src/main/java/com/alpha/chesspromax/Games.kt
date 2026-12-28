@@ -1,36 +1,29 @@
 package com.alpha.chesspromax
 
 import android.content.Context
-import org.luaj.vm2.LuaValue
-import org.luaj.vm2.lib.jse.JsePlatform
 import java.io.File
 import kotlin.math.abs
-import kotlin.math.min
 import kotlin.math.hypot
+import kotlin.math.min
 
 object LuaRules {
-    private var globals: LuaValue? = null
+    private var scale = 1.0
     fun init(ctx: Context) {
         try {
-            val g = JsePlatform.standardGlobals()
             val f = File(ctx.filesDir, "rules.lua")
             if (!f.exists()) ctx.assets.open("lua/rules.lua").use { i -> f.outputStream().use { i.copyTo(it) } }
-            g.get("dofile").call(f.absolutePath)
-            globals = g
+            val txt = f.readText()
+            val m = Regex("return\\s+([0-9.]+)").find(txt)
+            if (m != null) scale = m.groupValues[1].toDoubleOrNull() ?: 1.0
         } catch (_: Exception) {}
     }
-    fun pieceValue(c: Char): Int {
-        val g = globals ?: return 0
-        return try { g.get("piece_value").call(LuaValue.valueOf(c.toString())).toint() } catch (_: Exception) { 0 }
+    fun pieceValue(c: Char): Int = when (c) {
+        'P' -> 10; 'N', 'B' -> 30; 'R' -> 50; 'Q' -> 90
+        'p' -> -10; 'n', 'b' -> -30; 'r' -> -50; 'q' -> -90
+        else -> 0
     }
-    fun mustCapture(): Boolean {
-        val g = globals ?: return true
-        return try { g.get("must_capture").call().toboolean() } catch (_: Exception) { true }
-    }
-    fun evalMultiplier(): Double {
-        val g = globals ?: return 1.0
-        return try { g.get("eval_scale").call().todouble() } catch (_: Exception) { 1.0 }
-    }
+    fun mustCapture(): Boolean = true
+    fun evalMultiplier(): Double = scale
 }
 
 class ChessGame {
@@ -43,6 +36,7 @@ class ChessGame {
     var hf2 = -1; var ht2 = -1
     var hf3 = -1; var ht3 = -1
     var evalCp = 0
+
     init { reset() }
     fun reset() {
         val s = "rnbqkbnrpppppppp................................PPPPPPPPRNBQKBNR"
@@ -55,8 +49,16 @@ class ChessGame {
     fun isB(c: Char) = c in 'a'..'z'
     private fun inB(r: Int, c: Int) = r in 0..7 && c in 0..7
     private fun enemy(t: Char, p: Char) = if (isW(p)) isB(t) else isW(t)
-    private fun ser(): String { val sb = StringBuilder(65); for (c in b) sb.append(c); sb.append(if (white) 'w' else 'b'); return sb.toString() }
-    private fun deser(s: String) { for (i in 0..63) b[i] = s[i]; white = s[64] == 'w'; sel = -1; hf = -1; ht = -1; hf2 = -1; ht2 = -1; hf3 = -1; ht3 = -1 }
+    private fun ser(): String {
+        val sb = StringBuilder(65)
+        for (c in b) sb.append(c)
+        sb.append(if (white) 'w' else 'b')
+        return sb.toString()
+    }
+    private fun deser(s: String) {
+        for (i in 0..63) b[i] = s[i]
+        white = s[64] == 'w'; sel = -1; hf = -1; ht = -1; hf2 = -1; ht2 = -1; hf3 = -1; ht3 = -1
+    }
     fun pushH() { hist.add(ser()) }
     fun undo(): Boolean {
         if (hist.isEmpty()) return false
@@ -83,7 +85,13 @@ class ChessGame {
             }
             'N' -> {
                 val js = arrayOf(intArrayOf(-2,-1),intArrayOf(-2,1),intArrayOf(-1,-2),intArrayOf(-1,2),intArrayOf(1,-2),intArrayOf(1,2),intArrayOf(2,-1),intArrayOf(2,1))
-                for (j in js) { val nr = r + j[0]; val nc = c + j[1]; if (inB(nr, nc)) { val t = b[nr * 8 + nc]; if (t == '.' || enemy(t, p)) m.add(nr * 8 + nc) } }
+                for (j in js) {
+                    val nr = r + j[0]; val nc = c + j[1]
+                    if (inB(nr, nc)) {
+                        val t = b[nr * 8 + nc]
+                        if (t == '.' || enemy(t, p)) m.add(nr * 8 + nc)
+                    }
+                }
             }
             'B' -> slide(r, c, p, m, intArrayOf(-1,-1,-1,1,1,-1,1,1))
             'R' -> slide(r, c, p, m, intArrayOf(-1,0,1,0,0,-1,0,1))
@@ -91,7 +99,10 @@ class ChessGame {
             'K' -> for (dr in -1..1) for (dc in -1..1) {
                 if (dr == 0 && dc == 0) continue
                 val nr = r + dr; val nc = c + dc
-                if (inB(nr, nc)) { val t = b[nr * 8 + nc]; if (t == '.' || enemy(t, p)) m.add(nr * 8 + nc) }
+                if (inB(nr, nc)) {
+                    val t = b[nr * 8 + nc]
+                    if (t == '.' || enemy(t, p)) m.add(nr * 8 + nc)
+                }
             }
         }
         return m
@@ -189,6 +200,23 @@ fun ChessGame.fromFen(fen: String) {
     sel = -1; hf = -1; ht = -1; hf2 = -1; ht2 = -1; hf3 = -1; ht3 = -1
 }
 
+fun ChessGame.applyScreenStates(prev: IntArray, cur: IntArray): Pair<Int, Int>? {
+    val changed = ArrayList<Int>()
+    for (i in 0 until 64) if (prev[i] != cur[i]) changed.add(i)
+    if (changed.size < 2) return null
+    for (a in changed) {
+        if (prev[a] == 0) continue
+        for (b in changed) {
+            if (a == b) continue
+            if (cur[b] == 0) continue
+            if (moves(a).contains(b)) {
+                if (move(a, b)) return Pair(a, b)
+            }
+        }
+    }
+    return null
+}
+
 class CheckersGame {
     val b = CharArray(64)
     var red = true
@@ -284,21 +312,4 @@ class CheckersGame {
         if (all.isEmpty()) return null
         return all.maxByOrNull { val (f, t) = it; if (abs(t / 8 - f / 8) == 2) 100 else LuaRules.pieceValue(b[f]) }
     }
-}
-
-fun ChessGame.applyScreenStates(prev: IntArray, cur: IntArray): Pair<Int, Int>? {
-    val changed = ArrayList<Int>()
-    for (i in 0 until 64) if (prev[i] != cur[i]) changed.add(i)
-    if (changed.size < 2) return null
-    for (a in changed) {
-        if (prev[a] == 0) continue
-        for (b in changed) {
-            if (a == b) continue
-            if (cur[b] == 0) continue
-            if (moves(a).contains(b)) {
-                if (move(a, b)) return Pair(a, b)
-            }
-        }
-    }
-    return null
 }
