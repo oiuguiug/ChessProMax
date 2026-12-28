@@ -343,10 +343,10 @@ class SettingsActivity : Activity() {
         val list = findViewById<LinearLayout>(R.id.engineList)
         val catalog = EngineCatalog.load(this)
         for (info in catalog) {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; padding = 8 }
-            val name = TextView(this).apply { text = info.name; textColor = Color.WHITE; layoutParams = LinearLayout.LayoutParams(0, -2, 2f) }
-            val size = TextView(this).apply { text = "${info.sizeMB} MB"; textColor = Color.LTGRAY; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
-            val badge = TextView(this).apply { text = if (info.free) getString(R.string.free) else getString(R.string.pro); textColor = if (info.free) Color.GREEN else Color.YELLOW; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(8, 8, 8, 8) }
+            val name = TextView(this).apply { text = info.name; setTextColor(Color.WHITE); layoutParams = LinearLayout.LayoutParams(0, -2, 2f) }
+            val size = TextView(this).apply { text = "${info.sizeMB} MB"; setTextColor(Color.LTGRAY); layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
+            val badge = TextView(this).apply { text = if (info.free) getString(R.string.free) else getString(R.string.pro); setTextColor(if (info.free) Color.GREEN else Color.YELLOW); layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
             val btn = Button(this).apply { text = getString(R.string.download); textSize = 11f }
             btn.setOnClickListener {
                 EngineManager.downloadEngine(info, {}, { ok ->
