@@ -104,12 +104,12 @@ class MainActivity : Activity() {
     }
     private fun updateUi() {
         val a = EngineManager.active
-        status.text = "${a?.name ?: "اختر محركاً"} | Elo 2500 | عمق 20 | MultiPV 3"
+        status.text = "${a?.name ?: "اختر محركاً"} | Elo 3000 | عمق 20 | MultiPV 3"
         moveList.text = game.san.joinToString(" ")
     }
     private fun bestMove() {
         val fen = game.fen()
-        EngineManager.analyze(fen, 20, 2500, 3) { res ->
+        EngineManager.analyze(fen, 20, 3000, 3) { res ->
             if (res.isEmpty()) {
                 val bm = game.best()
                 if (bm != null) game.setMultiHints(listOf("${'a'+(bm.first%8)}${8-bm.first/8}${'a'+(bm.second%8)}${8-bm.second/8}"))
@@ -174,7 +174,7 @@ class SettingsActivity : Activity() {
         })
         val eloSeek = findViewById<SeekBar>(R.id.eloSeek)
         val eloLabel = findViewById<TextView>(R.id.eloLabel)
-        eloSeek.progress = ((prefs.getInt("elo", 2500) - 500) / 100).coerceIn(0, 20)
+        eloSeek.progress = ((prefs.getInt("elo", 3000) - 500) / 100).coerceIn(0, 20)
         eloLabel.text = "إيلو: ${500 + eloSeek.progress * 100}"
         eloSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) { eloLabel.text = "إيلو: ${500 + p * 100}"; prefs.edit().putInt("elo", 500 + p * 100).apply() }

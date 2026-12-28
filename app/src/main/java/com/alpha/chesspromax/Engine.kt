@@ -83,7 +83,7 @@ class UciEngine(private val ctx: Context, val info: EngineInfo) {
             reader = BufferedReader(InputStreamReader(p.inputStream))
             send("uci")
             readOptions()
-            if (hasOpt("UCI_LimitStrength")) { send("setoption name UCI_LimitStrength value true"); send("setoption name UCI_Elo value 2500") }
+            if (hasOpt("UCI_LimitStrength")) { send("setoption name UCI_LimitStrength value true"); send("setoption name UCI_Elo value 3000") }
             if (hasOpt("Skill Level")) send("setoption name Skill Level value 20")
             if (hasOpt("MultiPV")) send("setoption name MultiPV value 3")
             if (hasOpt("Threads")) send("setoption name Threads value 2")
