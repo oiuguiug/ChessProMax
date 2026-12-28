@@ -1,21 +1,17 @@
 package com.alpha.chesspromax
 
-import android.app.*
-import android.content.*
-import android.content.pm.ServiceInfo
+import android.app.Activity
+import android.content.Intent
 import android.graphics.*
-import android.hardware.display.*
-import android.media.*
-import android.media.projection.*
-import android.os.*
+import android.os.Bundle
 import android.provider.Settings
 import android.util.AttributeSet
 import android.view.*
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.widget.*
-import java.io.File
 import kotlin.math.*
+import java.io.File
 
 class ChessBoardView @JvmOverloads constructor(c: Context, a: AttributeSet? = null) : View(c, a) {
     var game: ChessGame? = null
@@ -81,197 +77,11 @@ class ChessBoardView @JvmOverloads constructor(c: Context, a: AttributeSet? = nu
     fun refresh() { val g = game; leg = if (g != null && g.sel != -1) g.moves(g.sel) else emptyList(); invalidate() }
 }
 
-class OverlayArrowsView(c: Context) : View(c) {
-    data class Arr(val f: Int, val t: Int, val col: Int, val rank: Int)
-    private var list: List<Arr> = emptyList()
-    private var rect: RectF? = null
-    private var evalText = ""
-    fun update(r: RectF?, a: List<Arr>, eval: String) { rect = r; list = a; evalText = eval; invalidate() }
-    override fun onDraw(cv: Canvas) {
-        super.onDraw(cv)
-        val r = rect
-        if (r != null) {
-            val sq = r.width() / 8f
-            val colors = intArrayOf(Color.argb(235, 40, 255, 120), Color.argb(220, 60, 150, 255), Color.argb(200, 255, 165, 0))
-            for (a in list) {
-                val col = colors[min(a.rank, 2)]
-                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = col; strokeWidth = sq * 0.12f; strokeCap = Paint.Cap.ROUND; style = Paint.Style.STROKE }
-                val fx = r.left + (a.f % 8 + 0.5f) * sq; val fy = r.top + (a.f / 8 + 0.5f) * sq
-                val tx = r.left + (a.t % 8 + 0.5f) * sq; val ty = r.top + (a.t / 8 + 0.5f) * sq
-                val dx = tx - fx; val dy = ty - fy; val len = hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(1f)
-                val ux = dx / len; val uy = dy / len; val hl = sq * 0.34f
-                val px = tx - ux * hl * 0.4f; val py = ty - uy * hl * 0.4f
-                cv.drawLine(fx, fy, px, py, p)
-                val nx = -uy; val ny = ux
-                val path = Path().apply { moveTo(tx, ty); lineTo(px + nx * hl * 0.5f, py + ny * hl * 0.5f); lineTo(px - nx * hl * 0.5f, py - ny * hl * 0.5f); close() }
-                cv.drawPath(path, Paint(p).apply { style = Paint.Style.FILL })
-            }
-            if (list.isNotEmpty()) {
-                val a = list[0]
-                val mx = r.left + ((a.f % 8 + a.t % 8) / 2f + 0.5f) * sq
-                val my = r.top + ((a.f / 8 + a.t / 8) / 2f + 0.5f) * sq
-                val pill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(124, 92, 255) }
-                cv.drawRoundRect(mx - sq * 0.55f, my - sq * 0.18f, mx + sq * 0.55f, my + sq * 0.18f, sq * 0.2f, sq * 0.2f, pill)
-                val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = sq * 0.22f; textAlign = Paint.Align.CENTER }
-                cv.drawText("Best move", mx, my + tp.textSize * 0.35f, tp)
-            }
-        }
-        if (evalText.isNotEmpty()) {
-            val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 28f }
-            cv.drawText(evalText, 16f, 40f, tp)
-        }
-    }
-}
-
-class ScreenBotService : Service() {
-    private var proj: MediaProjection? = null
-    private var vd: VirtualDisplay? = null
-    private var ir: ImageReader? = null
-    private var ov: OverlayArrowsView? = null
-    private var controls: LinearLayout? = null
-    private var wm: WindowManager? = null
-    private val h = Handler(Looper.getMainLooper())
-    private var sw = 0; private var sh = 0; private var dn = 1f
-    private var lastFrame: Bitmap? = null
-    @Volatile private var busy = false
-    @Volatile private var calibrated: Calibration? = null
-    private var calKey = ""
-    private var db: DbHelper? = null
-    private val loop = object : Runnable { override fun run() { grab(); h.postDelayed(this, 1100) } }
-    override fun onBind(i: Intent?): IBinder? = null
-
-    override fun onCreate() {
-        super.onCreate()
-        EngineManager.init(this)
-        LuaRules.init(this)
-        db = DbHelper(this)
-        wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        val dm = resources.displayMetrics; sw = dm.widthPixels; sh = dm.heightPixels; dn = dm.density
-        ov = OverlayArrowsView(this)
-        val p = WindowManager.LayoutParams(-1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START }
-        wm?.addView(ov, p)
-        controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.argb(180, 20, 12, 42)) }
-        val bCal = Button(this).apply { text = "معايرة"; textSize = 12f; setOnClickListener { calibrateFromFrame() } }
-        val bStop = Button(this).apply { text = "إيقاف"; textSize = 12f; setOnClickListener { stopSelf() } }
-        controls?.addView(bCal); controls?.addView(bStop)
-        val cp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply {
-            gravity = Gravity.TOP or Gravity.END; x = 20; y = 120
-        }
-        wm?.addView(controls, cp)
-    }
-
-    override fun onStartCommand(i: Intent?, f: Int, s: Int): Int {
-        fg()
-        val rc = i?.getIntExtra("rc", 0) ?: 0
-        val d = i?.getParcelableExtra<Intent>("d")
-        if (d != null && proj == null) {
-            proj = (getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager).getMediaProjection(rc, d)
-            ir = ImageReader.newInstance(sw, sh, PixelFormat.RGBA_8888, 2)
-            vd = proj?.createVirtualDisplay("SB", sw, sh, dn.toInt(), DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir?.surface, null, h)
-            h.post(loop)
-        }
-        return START_STICKY
-    }
-
-    private fun fg() {
-        val id = "sb"
-        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(NotificationChannel(id, "ChessProMax", NotificationManager.IMPORTANCE_LOW))
-        val n = Notification.Builder(this, id).setContentTitle("ChessProMax Screen Reader")
-            .setContentText("قراءة الرقعة ورسم الأسهم").setSmallIcon(android.R.drawable.ic_menu_compass).build()
-        startForeground(79, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-    }
-
-    private fun grab() {
-        val img = ir?.acquireLatestImage() ?: return
-        try {
-            val pl = img.planes[0]
-            val pad = pl.rowStride - pl.pixelStride * sw
-            val bm = Bitmap.createBitmap(sw + pad / pl.pixelStride, sh, Bitmap.Config.ARGB_8888)
-            bm.copyPixelsFromBuffer(pl.buffer)
-            val crop = Bitmap.createBitmap(bm, 0, 0, sw, sh)
-            bm.recycle()
-            lastFrame?.recycle()
-            lastFrame = crop
-            processFrame(crop)
-        } catch (_: Exception) {} finally { img.close() }
-    }
-
-    private fun calibrateFromFrame() {
-        val f = lastFrame ?: run { toast("لا توجد لقطة بعد"); return }
-        val cal = BoardVision.calibrate(f) ?: run { toast("لم يتم اكتشاف رقعة"); return }
-        calKey = (ChessAccessibilityService.lastPackage.ifEmpty { "generic" }) + "_" + (if (true) "w" else "b")
-        calibrated = cal
-        db?.saveCal(calKey, cal.toJson())
-        toast("تمت المعايرة")
-    }
-
-    private fun processFrame(bmp: Bitmap) {
-        if (busy) return
-        val prefs = getSharedPreferences("prefs", MODE_PRIVATE)
-        if (prefs.getBoolean("hide", false)) { ov?.update(null, emptyList(), ""); return }
-        val cal = calibrated ?: db?.loadCal((ChessAccessibilityService.lastPackage.ifEmpty { "generic" }) + "_w")?.let { Calibration.fromJson(it) }
-        if (cal == null) { toast("اضغط معايرة على الوضعية الابتدائية"); return }
-        val det = BoardVision.detect(bmp) ?: return
-        val turnText = ChessAccessibilityService.lastTurnText.lowercase()
-        val turnWhite = !(turnText.contains("black") || turnText.contains("أسود"))
-        val fen = BoardVision.classify(bmp, cal, true, turnWhite) ?: return
-        if (EngineManager.active == null) { toast("حمّل محركاً من الإعدادات"); return }
-        busy = true
-        val depth = prefs.getInt("depth", 20)
-        val elo = prefs.getInt("elo", 2500)
-        val multi = if (prefs.getBoolean("multi", true)) 3 else 1
-        EngineManager.analyze(fen, depth, elo, multi) { res ->
-            busy = false
-            if (res.isEmpty()) return@analyze
-            val rect = RectF(det.left.toFloat(), det.top.toFloat(), (det.left + det.size).toFloat(), (det.top + det.size).toFloat())
-            val arrs = ArrayList<OverlayArrowsView.Arr>()
-            res.forEachIndexed { idx, p ->
-                val mv = p.first
-                if (mv.length >= 4) {
-                    val f = (8 - (mv[1] - '0')) * 8 + (mv[0] - 'a')
-                    val t = (8 - (mv[3] - '0')) * 8 + (mv[2] - 'a')
-                    arrs.add(OverlayArrowsView.Arr(f, t, 0, idx))
-                }
-            }
-            val ev = "%.2f".format(res[0].second / 100.0)
-            ov?.update(rect, arrs, "Eval: $ev")
-        }
-    }
-
-    private fun toast(t: String) {
-        h.post { Toast.makeText(this, t, Toast.LENGTH_SHORT).show() }
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        h.removeCallbacksAndMessages(null)
-        try { vd?.release() } catch (_: Exception) {}
-        try { ir?.close() } catch (_: Exception) {}
-        try { proj?.stop() } catch (_: Exception) {}
-        ov?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
-        controls?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
-        lastFrame?.recycle()
-    }
-    companion object {
-        fun start(c: Context, rc: Int, d: Intent) {
-            val i = Intent(c, ScreenBotService::class.java).putExtra("rc", rc).putExtra("d", d)
-            if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i)
-        }
-    }
-}
-
 class MainActivity : Activity() {
     private lateinit var bv: ChessBoardView
     private lateinit var status: TextView
     private lateinit var moveList: TextView
     private val game = ChessGame()
-    private val checkers = CheckersGame()
-    private var chessMode = true
     private val RQ = 1001
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -287,13 +97,9 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.btnNew).setOnClickListener { game.reset(); bv.refresh(); updateUi() }
         findViewById<Button>(R.id.btnUndo).setOnClickListener { if (game.undo()) { bv.refresh(); updateUi() } }
         findViewById<Button>(R.id.btnBest).setOnClickListener { bestMove() }
-        findViewById<Button>(R.id.btnMode).setOnClickListener {
-            chessMode = !chessMode
-            updateUi()
-            bv.refresh()
-        }
+        findViewById<Button>(R.id.btnMode).setOnClickListener { bv.refresh(); updateUi() }
         findViewById<Button>(R.id.btnCalibrate).setOnClickListener {
-            Toast.makeText(this, "فعّل قارئ الشاشة ثم اضغط معايرة فوق التطبيق الهدف", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "فعّل قارئ الشاشة واضغط زر «معايرة» العائم", Toast.LENGTH_LONG).show()
         }
         findViewById<Button>(R.id.btnScreenBot).setOnClickListener { startBot() }
         findViewById<Button>(R.id.btnSettings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
@@ -301,12 +107,12 @@ class MainActivity : Activity() {
         if (EngineManager.active == null) {
             val cat = EngineCatalog.load(this)
             val sf = cat.firstOrNull { it.id == "stockfish19" }
-            if (sf != null) EngineManager.setActive(sf) { updateUi() }
+            if (sf != null) EngineManager.setActive(sf) { runOnUiThread { updateUi() } }
         }
     }
     private fun updateUi() {
         val a = EngineManager.active
-        status.text = "${a?.name ?: "اختر محركاً"} | Elo 2500 | عمق ${getSharedPreferences("prefs", MODE_PRIVATE).getInt("depth", 20)} | MultiPV 3"
+        status.text = "${a?.name ?: "اختر محركاً"} | Elo 2500 | عمق 20 | MultiPV 3"
         moveList.text = game.san.joinToString(" ")
     }
     private fun bestMove() {
@@ -324,7 +130,7 @@ class MainActivity : Activity() {
         if (!Settings.canDrawOverlays(this)) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)); return
         }
-        val m = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val m = getSystemService(MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
         startActivityForResult(m.createScreenCaptureIntent(), RQ)
     }
     override fun onActivityResult(rq: Int, rc: Int, d: Intent?) {
@@ -343,12 +149,18 @@ class SettingsActivity : Activity() {
         val list = findViewById<LinearLayout>(R.id.engineList)
         val catalog = EngineCatalog.load(this)
         for (info in catalog) {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(8, 8, 8, 8) }
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(12, 8, 12, 8) }
             val name = TextView(this).apply { text = info.name; setTextColor(Color.WHITE); layoutParams = LinearLayout.LayoutParams(0, -2, 2f) }
             val size = TextView(this).apply { text = "${info.sizeMB} MB"; setTextColor(Color.LTGRAY); layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
             val badge = TextView(this).apply { text = if (info.free) getString(R.string.free) else getString(R.string.pro); setTextColor(if (info.free) Color.GREEN else Color.YELLOW); layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
             val btn = Button(this).apply { text = getString(R.string.download); textSize = 11f }
             btn.setOnClickListener {
+                if (info.url.isEmpty()) {
+                    EngineManager.setActive(info) { ok ->
+                        runOnUiThread { Toast.makeText(this, if (ok) "تم تفعيل ${info.name}" else "فشل تفعيل ${info.name}", Toast.LENGTH_SHORT).show() }
+                    }
+                    return@setOnClickListener
+                }
                 EngineManager.downloadEngine(info, {}, { ok ->
                     runOnUiThread {
                         Toast.makeText(this, if (ok) "تم تنزيل ${info.name}" else "فشل تنزيل ${info.name}", Toast.LENGTH_SHORT).show()
@@ -370,8 +182,7 @@ class SettingsActivity : Activity() {
         })
         val eloSeek = findViewById<SeekBar>(R.id.eloSeek)
         val eloLabel = findViewById<TextView>(R.id.eloLabel)
-        eloLabel.text = "إيلو: ${500 + eloSeek.progress * 100}"
-        eloSeek.progress = ((prefs.getInt("elo", 2500) - 500) / 100)
+        eloSeek.progress = ((prefs.getInt("elo", 2500) - 500) / 100).coerceIn(0, 20)
         eloLabel.text = "إيلو: ${500 + eloSeek.progress * 100}"
         eloSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) { eloLabel.text = "إيلو: ${500 + p * 100}"; prefs.edit().putInt("elo", 500 + p * 100).apply() }
@@ -383,7 +194,7 @@ class SettingsActivity : Activity() {
         findViewById<Switch>(R.id.swEvalBar).apply { isChecked = prefs.getBoolean("evalbar", true); setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean("evalbar", v).apply() } }
         findViewById<Switch>(R.id.swHide).apply { isChecked = prefs.getBoolean("hide", false); setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean("hide", v).apply() } }
         findViewById<Switch>(R.id.swAuto).apply { isChecked = prefs.getBoolean("auto", false); setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean("auto", v).apply() } }
-        findViewById<Button>(R.id.btnResetCal).setOnClickListener { deleteFile("calibration.json"); Toast.makeText(this, "تمت إعادة الضبط", Toast.LENGTH_SHORT).show() }
+        findViewById<Button>(R.id.btnResetCal).setOnClickListener { deleteFile("chesspromax.db"); Toast.makeText(this, "تمت إعادة الضبط", Toast.LENGTH_SHORT).show() }
         findViewById<Button>(R.id.btnDeleteEngines).setOnClickListener { File(filesDir, "engines").deleteRecursively(); Toast.makeText(this, "تم حذف المحركات", Toast.LENGTH_SHORT).show() }
         val web = findViewById<WebView>(R.id.webView)
         web.settings.javaScriptEnabled = true

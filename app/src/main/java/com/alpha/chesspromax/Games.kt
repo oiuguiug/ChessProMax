@@ -285,3 +285,20 @@ class CheckersGame {
         return all.maxByOrNull { val (f, t) = it; if (abs(t / 8 - f / 8) == 2) 100 else LuaRules.pieceValue(b[f]) }
     }
 }
+
+fun ChessGame.applyScreenStates(prev: IntArray, cur: IntArray): Pair<Int, Int>? {
+    val changed = ArrayList<Int>()
+    for (i in 0 until 64) if (prev[i] != cur[i]) changed.add(i)
+    if (changed.size < 2) return null
+    for (a in changed) {
+        if (prev[a] == 0) continue
+        for (b in changed) {
+            if (a == b) continue
+            if (cur[b] == 0) continue
+            if (moves(a).contains(b)) {
+                if (move(a, b)) return Pair(a, b)
+            }
+        }
+    }
+    return null
+}
