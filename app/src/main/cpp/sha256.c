@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include "sha256.h"
 #include <stdint.h>
 #include <string.h>
