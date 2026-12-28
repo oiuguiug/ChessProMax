@@ -1,0 +1,16 @@
+[
+ {"id":"stockfish19","name":"Stockfish 19","author":"Stockfish","free":true,"sizeMB":5,"url":"","sha256":"","nnueUrl":"https://github.com/official-stockfish/networks/raw/master/nn-c288c895ea92.nnue","nnueName":"nn-main.nnue","binaryName":"stockfish"},
+ {"id":"stockfish19low","name":"Stockfish 19 Low","author":"Stockfish","free":true,"sizeMB":3,"url":"","sha256":"","binaryName":"stockfish"},
+ {"id":"maia","name":"Maia","author":"CSS Lab","free":true,"sizeMB":25,"url":"https://github.com/oiuguiug/ChessProMax/releases/download/engines-v1/maia.zip","sha256":"","nnueName":"weights.pb.gz","binaryName":"lc0"},
+ {"id":"rodent4","name":"Rodent IV","author":"Pawel Koziol","free":true,"sizeMB":4,"url":"https://github.com/oiuguiug/ChessProMax/releases/download/engines-v1/rodent4.zip","sha256":""},
+ {"id":"patricia","name":"Patricia 5.1","author":"Adam Kulju","free":true,"sizeMB":5,"url":"https://github.com/oiuguiug/ChessProMax/releases/download/engines-v1/patricia.zip","sha256":""},
+ {"id":"plentychess","name":"PlentyChess","author":"Yoshie","free":false,"sizeMB":32,"url":"https://github.com/oiuguiug/ChessProMax/releases/download/engines-v1/plentychess.zip","sha256":""},
+ {"id":"alexandria","name":"Alexandria","author":"PGG106","free":false,"sizeMB":21,"url":"https://github.com/oiuguiug/ChessProMax/releases/download/engines-v1/alexandria.zip","sha256":""},
+ {"id":"stormphrax","name":"Stormphrax","author":"Ciekce","free":false,"sizeMB":37,"url":"https://github.com/oiuguiug/ChessProMax/releases/download/engines-v1/stormphrax.zip","sha256":""},
+ {"id":"berserk","name":"Berserk","author":"Jay Honnold","free":false,"sizeMB":19,"url":"https://github.com/oiuguiug/ChessProMax/releases/download/engines-v1/berserk.zip","sha256":""},
+ {"id":"caissa","name":"Caissa","author":"Witek902","free":false,"sizeMB":45,"url":"https://github.com/oiuguiug/ChessProMax/releases/download/engines-v1/caissa.zip","sha256":""},
+ {"id":"halogen","name":"Halogen","author":"Kieren","free":false,"sizeMB":10,"url":"https://github.com/oiuguiug/ChessProMax/releases/download/engines-v1/halogen.zip","sha256":""},
+ {"id":"clover","name":"Clover","author":"Luca Metehau","free":false,"sizeMB":8,"url":"https://github.com/oiuguiug/ChessProMax/releases/download/engines-v1/clover.zip","sha256":""},
+ {"id":"rubichess","name":"RubiChess","author":"Andreas Matthies","free":false,"sizeMB":22,"url":"https://github.com/oiuguiug/ChessProMax/releases/download/engines-v1/rubichess.zip","sha256":""},
+ {"id":"koivisto","name":"Koivisto","author":"Lars Aur","free":false,"sizeMB":9,"url":"https://github.com/oiuguiug/ChessProMax/releases/download/engines-v1/koivisto.zip","sha256":""}
+]

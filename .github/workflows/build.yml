@@ -1,0 +1,58 @@
+name: ChessProMax CI
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - name: Install NDK CMake Rust Go Python
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "cmake;3.22.1" >/dev/null
+          sudo apt-get update && sudo apt-get install -y python3 golang-go
+          rustup target add aarch64-linux-android
+      - name: Build Stockfish small + small NNUE
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018"
+          export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          git clone --depth 1 https://github.com/official-stockfish/Stockfish.git /tmp/sf
+          cd /tmp/sf/src
+          make -j"$(nproc)" build ARCH=armv8 COMP=ndk E=no
+          "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" stockfish
+          cp stockfish "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
+          chmod 755 "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
+          curl -L --retry 5 -o "$GITHUB_WORKSPACE/app/src/main/assets/nn-small.nnue" \
+            https://tests.stockfishchess.org/api/nn/nn-37f18f62d772.nnue
+          curl -L --retry 5 -o "$GITHUB_WORKSPACE/app/src/main/assets/nn-main.nnue" \
+            https://github.com/official-stockfish/networks/raw/master/nn-c288c895ea92.nnue
+      - name: Build Rust eval
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018"
+          export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          cd rust
+          mkdir -p .cargo
+          printf '[target.aarch64-linux-android]\nlinker="aarch64-linux-android26-clang"\n' > .cargo/config.toml
+          cargo build --release --target aarch64-linux-android
+          cp target/aarch64-linux-android/release/librusteval.so "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/"
+      - name: Build Go UCI proxy
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018"
+          export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          cd go
+          CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC=aarch64-linux-android26-clang go build -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libgouci.so" uci_proxy.go
+          chmod 755 "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libgouci.so"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+      - name: Build APK
+        run: gradle assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChessProMax-apk
+          path: app/build/outputs/apk/debug/*.apk

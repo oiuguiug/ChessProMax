@@ -1,0 +1,8 @@
+body{margin:0;background:#120b24;color:#fff;font-family:system-ui,sans-serif}
+header{padding:10px;background:#241636;border-bottom:1px solid #4a20c0}
+h1{margin:0;font-size:16px}
+.evalbar{height:14px;background:#2a1740;border-radius:7px;overflow:hidden;margin:10px}
+#fill{height:100%;width:50%;background:linear-gradient(90deg,#40ff78,#7c5cff)}
+.engine{padding:0 12px;color:#b8a8e8;font-size:13px}
+ul{padding:12px 24px}
+li{margin:6px 0;font-family:monospace}

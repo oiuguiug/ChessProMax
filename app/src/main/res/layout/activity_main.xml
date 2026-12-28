@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="#150C2A">
+    <TextView android:id="@+id/headerTitle" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:padding="10dp"
+        android:gravity="center" android:textColor="#FFFFFF" android:textStyle="bold"
+        android:textSize="18sp" android:text="@string/app_name"/>
+    <TextView android:id="@+id/engineStatus" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:padding="6dp"
+        android:gravity="center" android:textColor="#B8A8E8" android:textSize="13sp"
+        android:text="Stockfish 19 | Elo 2500 | عمق 20 | أفضل 3 نقلات"/>
+    <FrameLayout android:id="@+id/boardContainer" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1"/>
+    <TextView android:id="@+id/moveList" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:padding="6dp"
+        android:textColor="#D0C4FF" android:textSize="12sp" android:text="1. e4 e5"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:padding="4dp">
+        <Button android:id="@+id/btnNew" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="@string/newgame"/>
+        <Button android:id="@+id/btnUndo" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="@string/undo"/>
+        <Button android:id="@+id/btnBest" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="@string/bestmove"/>
+        <Button android:id="@+id/btnMode" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="@string/chess"/>
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:padding="4dp">
+        <Button android:id="@+id/btnCalibrate" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="@string/calibrate"/>
+        <Button android:id="@+id/btnScreenBot" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="@string/bot"/>
+        <Button android:id="@+id/btnSettings" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="@string/settings"/>
+    </LinearLayout>
+</LinearLayout>

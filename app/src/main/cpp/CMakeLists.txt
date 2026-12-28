@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(chesspromax C CXX)
+set(CMAKE_CXX_STANDARD 17)
+add_library(nativeeval SHARED board_detector.cpp sha256.c)
+target_compile_options(nativeeval PRIVATE -O3 -Wall)

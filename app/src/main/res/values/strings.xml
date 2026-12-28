@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">ChessProMax</string>
+    <string name="assistant">المساعد</string>
+    <string name="settings">الإعدادات</string>
+    <string name="chess">الشطرنج</string>
+    <string name="checkers">الداما</string>
+    <string name="engine">المحرك</string>
+    <string name="depth">العمق</string>
+    <string name="arrows">الأسهم</string>
+    <string name="best3">أفضل 3 نقلات</string>
+    <string name="evalbar">شريط التقييم</string>
+    <string name="bot">قارئ الشاشة</string>
+    <string name="calibrate">معايرة الرقعة</string>
+    <string name="newgame">لعبة جديدة</string>
+    <string name="undo">تراجع</string>
+    <string name="bestmove">أفضل نقلة</string>
+    <string name="download">تنزيل</string>
+    <string name="select">اختيار</string>
+    <string name="free">مجاني</string>
+    <string name="pro">PRO</string>
+    <string name="analysis">التحليل</string>
+</resources>
