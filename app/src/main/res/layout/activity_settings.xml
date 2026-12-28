@@ -35,7 +35,7 @@
             android:layout_height="wrap_content" android:text="إعادة ضبط المعايرة"/>
         <Button android:id="@+id/btnDeleteEngines" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:text="حذف المحركات المنزلة"/>
-        <WebView android:id="@+id/webView" android:layout_width="match_parent"
+        <android.webkit.WebView android:id="@+id/webView" android:layout_width="match_parent"
             android:layout_height="320dp" android:layout_marginTop="8dp"/>
     </LinearLayout>
 </ScrollView>
