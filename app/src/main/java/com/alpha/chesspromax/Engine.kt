@@ -214,4 +214,25 @@ object EngineManager {
             main.post { done(ok) }
         }
     }
+
+    fun downloadEngine(info: EngineInfo, progress: (Int) -> Unit, done: (Boolean) -> Unit) {
+        if (info.url.isEmpty()) {
+            setActive(info) { ok -> done(ok) }
+            return
+        }
+        exec.execute {
+            val ok = try {
+                val dir = File(ctx!!.filesDir, "engines/${info.id}").apply { mkdirs() }
+                val dst = File(dir, info.binaryName.ifEmpty { "engine" })
+                val c = URL(info.url).openConnection() as HttpURLConnection
+                c.connectTimeout = 15000
+                c.readTimeout = 60000
+                c.instanceFollowRedirects = true
+                c.inputStream.use { i -> dst.outputStream().use { o -> i.copyTo(o) } }
+                dst.setExecutable(true)
+                true
+            } catch (_: Exception) { false }
+            main.post { done(ok) }
+        }
+    }
 }
