@@ -28,7 +28,6 @@ class ScreenBotService : Service() {
     private var wm: WindowManager? = null
     private val h = Handler(Looper.getMainLooper())
     private var sw = 0; private var sh = 0; private var dn = 1f
-    private var db: DbHelper? = null
     private var lastFrame: Bitmap? = null
     private var cal: FloatArray? = null
     private var prevStates: IntArray? = null
@@ -47,10 +46,8 @@ class ScreenBotService : Service() {
         super.onCreate()
         EngineManager.init(this)
         LuaRules.init(this)
-        db = DbHelper(this)
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val dm = resources.displayMetrics; sw = dm.widthPixels; sh = dm.heightPixels; dn = dm.density
-
         if (Settings.canDrawOverlays(this)) {
             ov = OverlayArrowsView(this)
             val p = WindowManager.LayoutParams(
@@ -63,7 +60,6 @@ class ScreenBotService : Service() {
                 PixelFormat.TRANSLUCENT
             ).apply { gravity = Gravity.TOP or Gravity.START }
             try { wm?.addView(ov, p) } catch (_: Throwable) { ov = null }
-
             controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             val bCal = Button(this).apply { text = "معايرة"; setOnClickListener { calibrate() } }
             val bRst = Button(this).apply { text = "تصفير"; setOnClickListener { resetTracking() } }
@@ -90,11 +86,8 @@ class ScreenBotService : Service() {
                     proj = mp
                     mp.registerCallback(projCallback, h)
                     ir = ImageReader.newInstance(sw, sh, PixelFormat.RGBA_8888, 2)
-                    vd = mp.createVirtualDisplay(
-                        "SB", sw, sh, dn.toInt(),
-                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                        ir?.surface, null, h
-                    )
+                    vd = mp.createVirtualDisplay("SB", sw, sh, dn.toInt(),
+                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir?.surface, null, h)
                     h.post(loop)
                 }
             } catch (_: Throwable) { stopSelf() }
@@ -142,10 +135,6 @@ class ScreenBotService : Service() {
         prevStates = BoardVision.classify(f, d, c)
         game = ChessGame()
         toastOnce("تمت المعايرة — ابدأ اللعب")
-        if (EngineManager.active == null) {
-            val sf = EngineCatalog.load(this).firstOrNull { it.id == "stockfish19" }
-            if (sf != null) EngineManager.setActive(sf) { }
-        }
     }
 
     private fun resetTracking() {
@@ -156,8 +145,20 @@ class ScreenBotService : Service() {
 
     private fun process(bmp: Bitmap) {
         if (busy) return
-        val c = cal ?: return
         val det = BoardVision.detect(bmp) ?: return
+        var c = cal
+        // معايرة تلقائية إن لم تكن موجودة واللقطة ابتدائية
+        if (c == null && BoardVision.looksInitial(bmp, det)) {
+            val nc = BoardVision.buildCalibration(bmp, det)
+            if (nc != null) {
+                c = nc; cal = nc
+                prevStates = BoardVision.classify(bmp, det, nc)
+                game = ChessGame()
+                toastOnce("معايرة تلقائية — الوضعية الابتدائية")
+                return
+            }
+        }
+        if (c == null) return
         val cur = BoardVision.classify(bmp, det, c) ?: return
         val prev = prevStates
         if (prev == null) { prevStates = cur; return }
@@ -167,9 +168,7 @@ class ScreenBotService : Service() {
             val mv = game.applyScreenStates(prev, cur)
             prevStates = cur
             if (mv != null) requestBestMove(det)
-        } else {
-            prevStates = cur
-        }
+        } else prevStates = cur
     }
 
     private fun requestBestMove(det: BoardVision.Det) {
@@ -180,7 +179,7 @@ class ScreenBotService : Service() {
         }
         busy = true
         val fen = game.fen()
-        EngineManager.analyze(fen, 20, 2500, 3) { res ->
+        EngineManager.analyze(fen, 20, 3000, 3) { res ->
             busy = false
             val rect = BoardVision.rectF(det)
             val arrs = ArrayList<OverlayArrowsView.Arr>()

@@ -8,7 +8,6 @@ import java.io.*
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
-import java.util.zip.ZipInputStream
 
 data class EngineInfo(
     val id: String, val name: String, val author: String, val free: Boolean,
@@ -17,8 +16,7 @@ data class EngineInfo(
 )
 
 fun ensureNnue(ctx: Context) {
-    val names = listOf("nn-small.nnue", "nn-main.nnue")
-    for (name in names) {
+    for (name in listOf("nn-small.nnue")) {
         val dst = File(ctx.filesDir, name)
         if (!dst.exists()) {
             try { ctx.assets.open(name).use { i -> dst.outputStream().use { i.copyTo(it) } } } catch (_: Exception) {}
@@ -59,47 +57,33 @@ class UciEngine(private val ctx: Context, val info: EngineInfo) {
     @Volatile var lastEval = 0
 
     fun executable(): File? {
-        if (info.id == "stockfish19" || info.binaryName == "libstockfish.so") {
-            val nd = File(ctx.applicationInfo.nativeLibraryDir, "libstockfish.so")
-            if (nd.exists() && nd.canExecute()) return nd
-        }
+        val nd = File(ctx.applicationInfo.nativeLibraryDir, "libstockfish.so")
+        if (nd.exists() && nd.canExecute()) return nd
         val dir = File(ctx.filesDir, "engines/${info.id}")
         val named = info.binaryName.takeIf { it.isNotEmpty() }?.let { File(dir, it) }
         if (named != null && named.exists() && named.canExecute()) return named
-        val list = dir.listFiles()?.filter { it.isFile && it.canExecute() } ?: emptyList()
-        return list.maxByOrNull { it.length() }
+        return dir.listFiles()?.filter { it.isFile && it.canExecute() }?.maxByOrNull { it.length() }
     }
 
     fun start(): Boolean {
         val exe = executable() ?: return false
-        val goProxy = File(ctx.applicationInfo.nativeLibraryDir, "libgouci.so")
-        val useProxy = goProxy.exists() && info.id != "maia"
-        val cmd = ArrayList<String>()
-        if (useProxy) { cmd.add(goProxy.absolutePath); cmd.add(exe.absolutePath) } else cmd.add(exe.absolutePath)
         return try {
-            val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
+            val p = ProcessBuilder(exe.absolutePath).redirectErrorStream(true).start()
             proc = p
             writer = OutputStreamWriter(p.outputStream)
             reader = BufferedReader(InputStreamReader(p.inputStream))
-            send("uci")
-            readOptions()
+            send("uci"); readOptions()
             if (hasOpt("UCI_LimitStrength")) { send("setoption name UCI_LimitStrength value true"); send("setoption name UCI_Elo value 3000") }
             if (hasOpt("Skill Level")) send("setoption name Skill Level value 20")
             if (hasOpt("MultiPV")) send("setoption name MultiPV value 3")
             if (hasOpt("Threads")) send("setoption name Threads value 2")
             if (hasOpt("Hash")) send("setoption name Hash value 128")
-            if (hasOpt("EvalFileSmall")) {
-                val f = File(ctx.filesDir, "nn-small.nnue")
-                if (f.exists()) send("setoption name EvalFileSmall value ${f.absolutePath}")
-            }
-            if (hasOpt("EvalFile")) {
-                val f = File(ctx.filesDir, "nn-main.nnue")
-                if (f.exists()) send("setoption name EvalFile value ${f.absolutePath}")
-            }
-            send("isready")
-            waitFor("readyok", 8000)
-            ready = true
-            true
+            val big = File(ctx.filesDir, "nn-main.nnue")
+            val small = File(ctx.filesDir, "nn-small.nnue")
+            if (hasOpt("EvalFile") && big.exists()) send("setoption name EvalFile value ${big.absolutePath}")
+            if (hasOpt("EvalFileSmall") && small.exists()) send("setoption name EvalFileSmall value ${small.absolutePath}")
+            send("isready"); waitFor("readyok", 8000)
+            ready = true; true
         } catch (_: Exception) { stop(); false }
     }
 
@@ -107,10 +91,7 @@ class UciEngine(private val ctx: Context, val info: EngineInfo) {
         try {
             while (true) {
                 val line = reader?.readLine() ?: break
-                if (line.startsWith("option name ")) {
-                    val name = line.substringAfter("option name ").substringBefore(" type ")
-                    supported.add(name)
-                }
+                if (line.startsWith("option name ")) supported.add(line.substringAfter("option name ").substringBefore(" type "))
                 if (line.trim() == "uciok") break
             }
         } catch (_: Exception) {}
@@ -130,11 +111,10 @@ class UciEngine(private val ctx: Context, val info: EngineInfo) {
         if (!ready) return emptyList()
         if (hasOpt("UCI_LimitStrength")) send("setoption name UCI_Elo value $elo")
         if (hasOpt("MultiPV")) send("setoption name MultiPV value $multiPv")
-        send("position fen $fen")
-        send("go depth $depth")
+        send("position fen $fen"); send("go depth $depth")
         val r = reader ?: return emptyList()
         val pvs = sortedMapOf<Int, Pair<String, Int>>()
-        val end = System.currentTimeMillis() + 30000
+        val end = System.currentTimeMillis() + 20000
         while (System.currentTimeMillis() < end) {
             if (!r.ready()) { Thread.sleep(20); continue }
             val line = r.readLine() ?: break
@@ -147,8 +127,8 @@ class UciEngine(private val ctx: Context, val info: EngineInfo) {
                         scorePart.startsWith("mate ") -> 10000 * (if (scorePart.contains("-")) -1 else 1)
                         else -> 0
                     }
-                    val move = line.substringAfter(" pv ").substringBefore(" ")
-                    if (move.length >= 4) pvs[mp] = Pair(move, cp)
+                    val mv = line.substringAfter(" pv ").substringBefore(" ")
+                    if (mv.length >= 4) pvs[mp] = Pair(mv, cp)
                 } catch (_: Exception) {}
             }
             if (line.startsWith("bestmove")) {
@@ -181,10 +161,8 @@ object EngineManager {
     @Volatile var lastLines: List<Pair<String, Int>> = emptyList()
     private var ctx: Context? = null
 
-    fun init(c: Context) {
-        ctx = c.applicationContext
-        ensureNnue(c)
-    }
+    fun init(c: Context) { ctx = c.applicationContext; ensureNnue(c) }
+
     fun setActive(info: EngineInfo, onDone: (Boolean) -> Unit = {}) {
         exec.execute {
             engine?.stop()
@@ -195,55 +173,45 @@ object EngineManager {
             main.post { onDone(ok) }
         }
     }
+
     fun analyze(fen: String, depth: Int, elo: Int, multiPv: Int, cb: (List<Pair<String, Int>>) -> Unit) {
-        val e = engine ?: run { cb(emptyList()); return }
+        // 1) جرب السحابة أولاً (Lichess Cloud Eval)
         exec.execute {
+            val cloud = CloudEval.fetch(fen, multiPv)
+            if (cloud != null && cloud.pvs.isNotEmpty()) {
+                lastLines = cloud.pvs
+                lastEval = cloud.pvs[0].second
+                main.post { cb(cloud.pvs) }
+                return@execute
+            }
+            // 2) لا يوجد إنترنت: استخدم Stockfish 19 المدمج
+            val e = engine
+            if (e == null) { main.post { cb(emptyList()) }; return@execute }
             val res = e.analyze(fen, depth, elo, multiPv)
             lastLines = res
             if (res.isNotEmpty()) lastEval = res[0].second
             main.post { cb(res) }
         }
     }
-    fun downloadEngine(info: EngineInfo, progress: (Int) -> Unit, done: (Boolean) -> Unit) {
-        if (info.url.isEmpty()) { setActive(info) { ok -> done(ok) }; return }
+
+    fun downloadBigNnue(done: (Boolean) -> Unit) {
         exec.execute {
-            val c = ctx!!
-            val dir = File(c.filesDir, "engines/${info.id}").apply { mkdirs() }
-            val zip = File(dir, "engine.zip")
             val ok = try {
-                download(info.url, zip) { progress(it) }
-                if (info.sha256.isNotEmpty()) {
-                    val hex = NativeBridge.sha256Hex(zip.readBytes())
-                    if (!hex.equals(info.sha256, true)) throw IOException("sha mismatch")
+                val dst = File(ctx!!.filesDir, "nn-main.nnue")
+                if (dst.exists() && dst.length() > 50_000_000L) true
+                else {
+                    val url = URL("https://tests.stockfishchess.org/api/nn/nn-c288c895ea92.nnue")
+                    val c = url.openConnection() as HttpURLConnection
+                    c.connectTimeout = 15000; c.readTimeout = 60000
+                    c.instanceFollowRedirects = true
+                    c.inputStream.use { i -> dst.outputStream().use { o ->
+                        val buf = ByteArray(1 shl 16); var n: Int
+                        while (i.read(buf).also { n = it } > 0) o.write(buf, 0, n)
+                    } }
+                    dst.length() > 50_000_000L
                 }
-                unzip(zip, dir)
-                zip.delete()
-                dir.listFiles()?.forEach { if (it.isFile) it.setExecutable(true) }
-                true
             } catch (_: Exception) { false }
             main.post { done(ok) }
-        }
-    }
-    private fun download(url: String, out: File, progress: (Int) -> Unit) {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.connectTimeout = 15000
-        conn.readTimeout = 30000
-        conn.instanceFollowRedirects = true
-        conn.inputStream.use { i -> out.outputStream().use { o ->
-            val buf = ByteArray(64 * 1024); var total = 0; var n: Int
-            while (i.read(buf).also { n = it } > 0) { o.write(buf, 0, n); total += n; if (total % (512 * 1024) < 65536) progress(total) }
-        } }
-    }
-    private fun unzip(zip: File, dir: File) {
-        ZipInputStream(zip.inputStream()).use { z ->
-            while (true) {
-                val e = z.nextEntry ?: break
-                val f = File(dir, e.name)
-                if (!f.canonicalPath.startsWith(dir.canonicalPath)) continue
-                if (e.isDirectory) f.mkdirs() else {
-                    f.parentFile?.mkdirs(); f.outputStream().use { z.copyTo(it) }
-                }
-            }
         }
     }
 }

@@ -204,19 +204,28 @@ fun ChessGame.applyScreenStates(prev: IntArray, cur: IntArray): Pair<Int, Int>? 
     val changed = ArrayList<Int>()
     for (i in 0 until 64) if (prev[i] != cur[i]) changed.add(i)
     if (changed.size < 2) return null
-    for (a in changed) {
-        if (prev[a] == 0) continue
-        for (b in changed) {
-            if (a == b) continue
-            if (cur[b] == 0) continue
-            if (moves(a).contains(b)) {
-                if (move(a, b)) return Pair(a, b)
+    fun tryDir(): Pair<Int, Int>? {
+        for (a in changed) {
+            if (prev[a] == 0) continue
+            if (cur[a] != 0 && cur[a] == prev[a]) continue
+            for (b in changed) {
+                if (a == b) continue
+                if (cur[b] == 0) continue
+                if (moves(a).contains(b)) {
+                    if (move(a, b)) return Pair(a, b)
+                }
             }
         }
+        return null
     }
+    val first = tryDir()
+    if (first != null) return first
+    white = !white
+    val second = tryDir()
+    if (second != null) return second
+    white = !white
     return null
 }
-
 class CheckersGame {
     val b = CharArray(64)
     var red = true
