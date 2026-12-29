@@ -145,6 +145,12 @@ class SettingsActivity : Activity() {
             EngineManager.downloadBigNnue { ok -> runOnUiThread { Toast.makeText(this, if (ok) "تم التنزيل — أعد تشغيل التطبيق" else "فشل التنزيل", Toast.LENGTH_LONG).show() } }
         }
         list.addView(btnBig)
+        val btnBig = Button(this).apply { text = "تنزيل شبكة NNUE الكبيرة (98MB) — ELO 3500" }
+        btnBig.setOnClickListener {
+            Toast.makeText(this, "جاري التنزيل...", Toast.LENGTH_SHORT).show();
+            EngineManager.downloadBigNnue { ok -> runOnUiThread { Toast.makeText(this, if (ok) "تم التنزيل — أعد تشغيل التطبيق" else "فشل التنزيل", Toast.LENGTH_LONG).show() } }
+        }
+        list.addView(btnBig)
         val catalog = EngineCatalog.load(this)
         for (info in catalog) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(12, 8, 12, 8) }
