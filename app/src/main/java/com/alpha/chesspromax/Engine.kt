@@ -16,9 +16,9 @@ data class EngineInfo(
 )
 
 fun ensureNnue(ctx: Context) {
-    for (name in listOf("nn-small.nnue")) {
+    for (name in listOf("nn-small.nnue", "nn-main.nnue")) {
         val dst = File(ctx.filesDir, name)
-        if (!dst.exists()) {
+        if (!dst.exists() || dst.length() < 1000L) {
             try { ctx.assets.open(name).use { i -> dst.outputStream().use { i.copyTo(it) } } } catch (_: Exception) {}
         }
     }
@@ -41,9 +41,7 @@ object EngineCatalog {
                 ))
             }
         } catch (_: Exception) {}
-        if (out.isEmpty()) {
-            out.add(EngineInfo("stockfish19", "Stockfish 19 (مدمج NNUE)", "Stockfish", true, 5, "", "", "", "", "libstockfish.so"))
-        }
+        if (out.isEmpty()) out.add(EngineInfo("stockfish19", "Stockfish 19 (NNUE)", "Stockfish", true, 5, "", "", "", "", "libstockfish.so"))
         return out
     }
 }
@@ -66,6 +64,7 @@ class UciEngine(private val ctx: Context, val info: EngineInfo) {
     }
 
     fun start(): Boolean {
+        ensureNnue(ctx)
         val exe = executable() ?: return false
         return try {
             val p = ProcessBuilder(exe.absolutePath).redirectErrorStream(true).start()
@@ -80,9 +79,9 @@ class UciEngine(private val ctx: Context, val info: EngineInfo) {
             if (hasOpt("Hash")) send("setoption name Hash value 128")
             val big = File(ctx.filesDir, "nn-main.nnue")
             val small = File(ctx.filesDir, "nn-small.nnue")
-            if (hasOpt("EvalFile") && big.exists()) send("setoption name EvalFile value ${big.absolutePath}")
+            if (hasOpt("EvalFile") && big.exists() && big.length() > 50_000_000L) send("setoption name EvalFile value ${big.absolutePath}")
             if (hasOpt("EvalFileSmall") && small.exists()) send("setoption name EvalFileSmall value ${small.absolutePath}")
-            send("isready"); waitFor("readyok", 8000)
+            send("isready"); waitFor("readyok", 12000)
             ready = true; true
         } catch (_: Exception) { stop(); false }
     }
@@ -161,7 +160,7 @@ object EngineManager {
     @Volatile var lastLines: List<Pair<String, Int>> = emptyList()
     private var ctx: Context? = null
 
-    fun init(c: Context) { ctx = c.applicationContext; ensureNnue(c) }
+    fun init(c: Context) { ctx = c.applicationContext }
 
     fun setActive(info: EngineInfo, onDone: (Boolean) -> Unit = {}) {
         exec.execute {
@@ -175,7 +174,6 @@ object EngineManager {
     }
 
     fun analyze(fen: String, depth: Int, elo: Int, multiPv: Int, cb: (List<Pair<String, Int>>) -> Unit) {
-        // 1) جرب السحابة أولاً (Lichess Cloud Eval)
         exec.execute {
             val cloud = CloudEval.fetch(fen, multiPv)
             if (cloud != null && cloud.pvs.isNotEmpty()) {
@@ -184,7 +182,6 @@ object EngineManager {
                 main.post { cb(cloud.pvs) }
                 return@execute
             }
-            // 2) لا يوجد إنترنت: استخدم Stockfish 19 المدمج
             val e = engine
             if (e == null) { main.post { cb(emptyList()) }; return@execute }
             val res = e.analyze(fen, depth, elo, multiPv)
@@ -200,37 +197,17 @@ object EngineManager {
                 val dst = File(ctx!!.filesDir, "nn-main.nnue")
                 if (dst.exists() && dst.length() > 50_000_000L) true
                 else {
-                    val url = URL("https://tests.stockfishchess.org/api/nn/nn-c288c895ea92.nnue")
+                    val url = URL("https://github.com/official-stockfish/networks/raw/master/nn-c288c895ea92.nnue")
                     val c = url.openConnection() as HttpURLConnection
                     c.connectTimeout = 15000; c.readTimeout = 60000
                     c.instanceFollowRedirects = true
+                    c.setRequestProperty("User-Agent", "ChessProMax/2.0")
                     c.inputStream.use { i -> dst.outputStream().use { o ->
                         val buf = ByteArray(1 shl 16); var n: Int
                         while (i.read(buf).also { n = it } > 0) o.write(buf, 0, n)
                     } }
                     dst.length() > 50_000_000L
                 }
-            } catch (_: Exception) { false }
-            main.post { done(ok) }
-        }
-    }
-
-    fun downloadEngine(info: EngineInfo, progress: (Int) -> Unit, done: (Boolean) -> Unit) {
-        if (info.url.isEmpty()) {
-            setActive(info) { ok -> done(ok) }
-            return
-        }
-        exec.execute {
-            val ok = try {
-                val dir = File(ctx!!.filesDir, "engines/${info.id}").apply { mkdirs() }
-                val dst = File(dir, info.binaryName.ifEmpty { "engine" })
-                val c = URL(info.url).openConnection() as HttpURLConnection
-                c.connectTimeout = 15000
-                c.readTimeout = 60000
-                c.instanceFollowRedirects = true
-                c.inputStream.use { i -> dst.outputStream().use { o -> i.copyTo(o) } }
-                dst.setExecutable(true)
-                true
             } catch (_: Exception) { false }
             main.post { done(ok) }
         }

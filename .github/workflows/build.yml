@@ -15,31 +15,26 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Install NDK CMake Rust Go Python
+      - name: Install NDK CMake Rust Go
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "cmake;3.22.1" >/dev/null
-          sudo apt-get update && sudo apt-get install -y python3 golang-go
+          sudo apt-get update && sudo apt-get install -y golang-go
           rustup target add aarch64-linux-android
 
-      - name: Build Stockfish small (embed=no) + NNUE files
+      - name: Build Stockfish small + NNUE
         run: |
           export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018"
           export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           git clone --depth 1 https://github.com/official-stockfish/Stockfish.git /tmp/sf
           cd /tmp/sf/src
-          make clean || true
           make -j"$(nproc)" build ARCH=armv8 COMP=ndk embed=no
-          STRIP="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
-          "$STRIP" --strip-all stockfish
-          ls -lh stockfish
+          "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" stockfish
           mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a" "$GITHUB_WORKSPACE/app/src/main/assets"
           cp stockfish "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
           chmod 755 "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
-
-          curl -L --retry 5 -o "$GITHUB_WORKSPACE/app/src/main/assets/nn-small.nnue" \
-            https://tests.stockfishchess.org/api/nn/nn-37f18f62d772.nnue
-          curl -L --retry 5 -o "$GITHUB_WORKSPACE/app/src/main/assets/nn-main.nnue" \
-            https://tests.stockfishchess.org/api/nn/nn-c288c895ea92.nnue
+          curl -L --retry 5 -o "$GITHUB_WORKSPACE/app/src/main/assets/nn-small.nnue" https://tests.stockfishchess.org/api/nn/nn-37f18f62d772.nnue
+          curl -L --retry 5 -o "$GITHUB_WORKSPACE/app/src/main/assets/nn-main.nnue" https://github.com/official-stockfish/networks/raw/master/nn-c288c895ea92.nnue
+          ls -lh "$GITHUB_WORKSPACE/app/src/main/assets/"
 
       - name: Build Rust eval
         run: |
@@ -56,8 +51,7 @@ jobs:
           export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018"
           export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           cd go
-          CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC=aarch64-linux-android26-clang \
-            go build -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libgouci.so" uci_proxy.go
+          CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC=aarch64-linux-android26-clang go build -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libgouci.so" uci_proxy.go
           chmod 755 "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libgouci.so"
 
       - uses: gradle/actions/setup-gradle@v4

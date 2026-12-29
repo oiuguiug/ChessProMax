@@ -14,7 +14,7 @@ object CloudEval {
             val c = url.openConnection() as HttpURLConnection
             c.connectTimeout = 4000
             c.readTimeout = 6000
-            c.setRequestProperty("User-Agent", "ChessProMax/1.0")
+            c.setRequestProperty("User-Agent", "ChessProMax/2.0")
             if (c.responseCode != 200) return null
             val body = c.inputStream.bufferedReader().use { it.readText() }
             val o = JSONObject(body)

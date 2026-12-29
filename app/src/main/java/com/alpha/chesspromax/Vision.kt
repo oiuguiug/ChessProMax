@@ -1,6 +1,5 @@
 package com.alpha.chesspromax
 
-import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
@@ -27,7 +26,7 @@ object BoardVision {
         val px = IntArray(w * h); small.getPixels(px, 0, w, 0, 0, w, h)
         val res = try { NativeBridge.detectBoard(px, w, h, min(w, h) / 4) } catch (_: Throwable) { intArrayOf(0,0,0,0,0) }
         small.recycle()
-        if (res[2] <= 0 || res[3] < 200) return null
+        if (res[2] <= 0 || res[3] < 180) return null
         val inv = 1f / scale
         val l = (res[0] * inv).toInt().coerceIn(0, w0 - 8)
         val t = (res[1] * inv).toInt().coerceIn(0, h0 - 8)
@@ -64,6 +63,35 @@ object BoardVision {
         return if (valid < 4) null else out
     }
 
+    // معايرة عامة لأي وضعية: 0 فراغ، 1 أبيض، 2 أسود
+    fun buildGenericCalibration(bmp: Bitmap, d: Det): FloatArray? {
+        val s = sample(bmp, d)
+        val out = FloatArray(18) { -1f }
+        var valid = 0
+        for (parity in 0..1) {
+            val idxs = ArrayList<Int>()
+            for (r in 0..7) for (c in 0..7) if ((r + c) % 2 == parity) idxs.add((r * 8 + c) * 3)
+            idxs.sortBy { val i = it; (s[i] + s[i+1] + s[i+2]) }
+            val n = idxs.size
+            if (n < 8) continue
+            fun fill(range: IntRange, cls: Int) {
+                var sr = 0; var sg = 0; var sb = 0; var cnt = 0
+                for (k in range) { if (k in 0 until n) { val i = idxs[k]; sr += s[i]; sg += s[i+1]; sb += s[i+2]; cnt++ } }
+                if (cnt > 0) {
+                    val k = parity * 3 + cls
+                    out[k*3] = sr / cnt / 255f
+                    out[k*3+1] = sg / cnt / 255f
+                    out[k*3+2] = sb / cnt / 255f
+                    valid++
+                }
+            }
+            fill(0 until n / 5, 2)
+            fill(n / 3 until 2 * n / 3, 0)
+            fill(n - n / 5 until n, 1)
+        }
+        return if (valid >= 6) out else null
+    }
+
     fun classify(bmp: Bitmap, d: Det, cal: FloatArray): IntArray? {
         val s = sample(bmp, d)
         val out = IntArray(64); var occupied = 0
@@ -82,10 +110,9 @@ object BoardVision {
             out[r * 8 + c] = bestCls
             if (bestCls != 0) occupied++
         }
-        return if (occupied < 6) null else out
+        return if (occupied < 4) null else out
     }
 
-    // هل اللقطة تشبه الوضعية الابتدائية؟ (32 قطعة موزعة في الصفوف 0،1،6،7)
     fun looksInitial(bmp: Bitmap, d: Det): Boolean {
         val s = sample(bmp, d)
         var pieces = 0

@@ -10,8 +10,8 @@ android {
         applicationId = "com.alpha.chesspromax"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "2.0"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
     signingConfigs {
@@ -26,6 +26,9 @@ android {
             path = file("src/main/cpp/CMakeLists.txt")
             version = "3.22.1"
         }
+    }
+    androidResources {
+        noCompress += listOf("nnue")
     }
     packaging { jniLibs { useLegacyPackaging = true } }
     buildTypes {

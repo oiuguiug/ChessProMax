@@ -18,6 +18,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.Toast
+import kotlin.math.abs
 
 class ScreenBotService : Service() {
     private var proj: MediaProjection? = null
@@ -31,10 +32,11 @@ class ScreenBotService : Service() {
     private var lastFrame: Bitmap? = null
     private var cal: FloatArray? = null
     private var prevStates: IntArray? = null
+    private var lastDet: BoardVision.Det? = null
     private var game = ChessGame()
     private var lastToastAt = 0L
     private var busy = false
-    private val loop = object : Runnable { override fun run() { grab(); h.postDelayed(this, 900) } }
+    private val loop = object : Runnable { override fun run() { grab(); h.postDelayed(this, 800) } }
 
     private val projCallback = object : MediaProjection.Callback() {
         override fun onStop() { stopSelf() }
@@ -49,6 +51,13 @@ class ScreenBotService : Service() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val dm = resources.displayMetrics; sw = dm.widthPixels; sh = dm.heightPixels; dn = dm.density
         if (Settings.canDrawOverlays(this)) {
+            tryAddOverlay()
+        }
+    }
+
+    private fun tryAddOverlay() {
+        if (ov != null) return
+        try {
             ov = OverlayArrowsView(this)
             val p = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
@@ -59,7 +68,7 @@ class ScreenBotService : Service() {
                         WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT
             ).apply { gravity = Gravity.TOP or Gravity.START }
-            try { wm?.addView(ov, p) } catch (_: Throwable) { ov = null }
+            wm?.addView(ov, p)
             controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             val bCal = Button(this).apply { text = "معايرة"; setOnClickListener { calibrate() } }
             val bRst = Button(this).apply { text = "تصفير"; setOnClickListener { resetTracking() } }
@@ -70,29 +79,34 @@ class ScreenBotService : Service() {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
             ).apply { gravity = Gravity.TOP or Gravity.END; x = 24; y = 140 }
-            try { wm?.addView(controls, cp) } catch (_: Throwable) {}
-        }
+            wm?.addView(controls, cp)
+        } catch (_: Throwable) { ov = null }
     }
 
     override fun onStartCommand(i: Intent?, f: Int, s: Int): Int {
-        startFg()
-        val rc = i?.getIntExtra("rc", 0) ?: 0
-        val d = i?.getParcelableExtra<Intent>("d")
-        if (d != null && proj == null) {
-            try {
+        if (i == null) { stopSelf(); return START_NOT_STICKY }
+        return try {
+            startFg()
+            val rc = i.getIntExtra("rc", 0)
+            val d = i.getParcelableExtra<Intent>("d")
+            if (d == null) { stopSelf(); return START_NOT_STICKY }
+            if (proj == null) {
                 val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 val mp = mpm.getMediaProjection(rc, d)
-                if (mp != null) {
-                    proj = mp
-                    mp.registerCallback(projCallback, h)
-                    ir = ImageReader.newInstance(sw, sh, PixelFormat.RGBA_8888, 2)
-                    vd = mp.createVirtualDisplay("SB", sw, sh, dn.toInt(),
-                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir?.surface, null, h)
-                    h.post(loop)
-                }
-            } catch (_: Throwable) { stopSelf() }
+                if (mp == null) { stopSelf(); return START_NOT_STICKY }
+                proj = mp
+                mp.registerCallback(projCallback, h)
+                ir = ImageReader.newInstance(sw, sh, PixelFormat.RGBA_8888, 2)
+                vd = mp.createVirtualDisplay("SB", sw, sh, dn.toInt(),
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir?.surface, null, h)
+                h.post(loop)
+            }
+            START_NOT_STICKY
+        } catch (t: Throwable) {
+            toastOnce("فشل بدء قارئ الشاشة")
+            stopSelf()
+            START_NOT_STICKY
         }
-        return START_STICKY
     }
 
     private fun startFg() {
@@ -123,6 +137,7 @@ class ScreenBotService : Service() {
             val crop = Bitmap.createBitmap(bm, 0, 0, sw, sh)
             bm.recycle()
             lastFrame?.recycle(); lastFrame = crop
+            if (ov == null && Settings.canDrawOverlays(this)) tryAddOverlay()
             process(crop)
         } catch (_: Throwable) {} finally { img.close() }
     }
@@ -130,15 +145,16 @@ class ScreenBotService : Service() {
     private fun calibrate() {
         val f = lastFrame ?: run { toastOnce("لا توجد لقطة"); return }
         val d = BoardVision.detect(f) ?: run { toastOnce("لم تُكتشف الرقعة"); return }
-        val c = BoardVision.buildCalibration(f, d) ?: run { toastOnce("المعايرة فشلت — افتح الوضعية الابتدائية"); return }
+        val c = BoardVision.buildCalibration(f, d) ?: BoardVision.buildGenericCalibration(f, d) ?: run { toastOnce("المعايرة فشلت"); return }
         cal = c
         prevStates = BoardVision.classify(f, d, c)
+        lastDet = d
         game = ChessGame()
         toastOnce("تمت المعايرة — ابدأ اللعب")
     }
 
     private fun resetTracking() {
-        prevStates = null; cal = null; game = ChessGame()
+        prevStates = null; cal = null; lastDet = null; game = ChessGame()
         ov?.update(null, emptyList(), "")
         toastOnce("تم تصفير التتبع")
     }
@@ -146,16 +162,21 @@ class ScreenBotService : Service() {
     private fun process(bmp: Bitmap) {
         if (busy) return
         val det = BoardVision.detect(bmp) ?: return
+        // إذا تغيّر حجم/موضع الرقعة (تبديل تطبيق) أعد المعايرة تلقائياً
+        val ld = lastDet
+        if (ld != null && (abs(det.left - ld.left) > 24 || abs(det.top - ld.top) > 24 || abs(det.size - ld.size) > 24)) {
+            cal = null; prevStates = null
+        }
+        lastDet = det
         var c = cal
-        // معايرة تلقائية إن لم تكن موجودة واللقطة ابتدائية
-        if (c == null && BoardVision.looksInitial(bmp, det)) {
-            val nc = BoardVision.buildCalibration(bmp, det)
-            if (nc != null) {
-                c = nc; cal = nc
-                prevStates = BoardVision.classify(bmp, det, nc)
+        if (c == null) {
+            c = BoardVision.buildGenericCalibration(bmp, det)
+                ?: if (BoardVision.looksInitial(bmp, det)) BoardVision.buildCalibration(bmp, det) else null
+            if (c != null) {
+                cal = c
+                prevStates = BoardVision.classify(bmp, det, c)
                 game = ChessGame()
-                toastOnce("معايرة تلقائية — الوضعية الابتدائية")
-                return
+                toastOnce("معايرة تلقائية — جاهز")
             }
         }
         if (c == null) return
@@ -179,7 +200,7 @@ class ScreenBotService : Service() {
         }
         busy = true
         val fen = game.fen()
-        EngineManager.analyze(fen, 20, 3000, 3) { res ->
+        EngineManager.analyze(fen, 18, 3000, 3) { res ->
             busy = false
             val rect = BoardVision.rectF(det)
             val arrs = ArrayList<OverlayArrowsView.Arr>()
